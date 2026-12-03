@@ -7,6 +7,7 @@
 @rem
 @rem   nogc64        disable LJ_GC64 mode for x64
 @rem   lua52compat   enable extra Lua 5.2 extensions
+@rem   pauth         ARM64: sign return addresses (pointer authentication)
 @rem   debug         emit debug symbols
 @rem   amalg         amalgamated build
 @rem   static        create static lib to statically link into your project
@@ -17,6 +18,7 @@
 @setlocal
 @rem Add more debug flags here, e.g. DEBUGCFLAGS=/DLUA_USE_ASSERT
 @set DEBUGCFLAGS=
+@set LJPAUTH=
 @set LJCOMPILE=cl /nologo /c /O2 /W3 /D_CRT_SECURE_NO_DEPRECATE /D_CRT_STDIO_INLINE=__declspec(dllexport)__inline
 @set LJDYNBUILD=/DLUA_BUILD_AS_DLL /MD
 @set LJDYNBUILD_DEBUG=/DLUA_BUILD_AS_DLL /MDd
@@ -69,6 +71,20 @@ if exist minilua.exe.manifest^
 @shift
 @set LJCOMPILE=%LJCOMPILE% /DLUAJIT_ENABLE_LUA52COMPAT
 :NOLUA52COMPAT
+@if "%1" neq "pauth" goto :NOPAUTH
+@shift
+@if "%LJARCH%" neq "arm64" goto :PAUTHIGNORE
+@rem Sign return addresses with pacibsp/autibsp (B key, SP as modifier).
+@rem The VM is generated with PAC_RET, the C code is compiled with signret.
+@set DASMFLAGS=%DASMFLAGS% -D PAC_RET
+@set LJCOMPILE=%LJCOMPILE% /DLJ_ABI_PAC_RET=1
+@set LJCOMPILETARGET=%LJCOMPILETARGET% /guard:signret
+@set LJLINKTARGET=%LJLINKTARGET% /guard:delayloadsignret
+@set LJPAUTH=1
+@goto :NOPAUTH
+:PAUTHIGNORE
+@echo WARNING: Ignoring "pauth", it is only supported for ARM64 (not %LJARCH%).
+:NOPAUTH
 minilua %DASM% -LN %DASMFLAGS% -o host\buildvm_arch.h %DASC%
 @if errorlevel 1 goto :BAD
 
@@ -153,6 +169,7 @@ if exist luajit.exe.manifest^
 @del lj_bcdef.h lj_ffdef.h lj_libdef.h lj_recdef.h lj_folddef.h
 @echo.
 @echo === Successfully built LuaJIT for Windows/%LJARCH% ===
+@if defined LJPAUTH echo === Pointer authentication enabled (/guard:signret) ===
 
 @goto :END
 :SETHOSTVARS
