@@ -118,12 +118,57 @@ enum {
   PEOBJ_SECT_SXDATA,
 #endif
   PEOBJ_SECT_RDATA_Z,
+#if LJ_ABI_EHCONT
+  PEOBJ_SECT_GEHCONT,
+#endif
   PEOBJ_NSECTIONS
 };
+
+#if LJ_ABI_EHCONT
+/* EH continuation metadata: this section is not COMDAT, so the linker
+** cannot drop it. The section name does not fit into the section header.
+** It's stored as the first string in the string table (at offset 4).
+*/
+#define PEOBJ_EHCONT_NAME	".gehcont$y"
+#define PEOBJ_EHCONT_STROFS	4
+#define PEOBJ_FEAT_EHCONT	0x4000
+
+/* The landing pads are the only targets of RtlUnwindEx and RtlRestoreContext
+** (see lj_err.c).
+*/
+static const char *const peobj_ehcont_pad[] = {
+  "lj_vm_unwind_c_eh", "lj_vm_unwind_ff_eh",
+#if LJ_UNWIND_JIT && LJ_TARGET_X64
+  "lj_vm_unwind_stub",
+#endif
+};
+#define PEOBJ_EHCONT_NPAD \
+  ((int)(sizeof(peobj_ehcont_pad)/sizeof(peobj_ehcont_pad[0])))
+#else
+#define PEOBJ_FEAT_EHCONT	0
+#endif
 
 /* Symbol types. */
 #define PEOBJ_TYPE_NULL		0
 #define PEOBJ_TYPE_FUNC		0x20
+
+#if LJ_ABI_EHCONT
+/* Symbol type for a VM symbol. The landing pads must not be typed as
+** functions: an incremental link would redirect references to them via ILT
+** thunks, which are not in the EH continuation table. The OS rejects such
+** an unwind target.
+*/
+static int peobj_vmsym_type(const char *name)
+{
+  int k;
+  for (k = 0; k < PEOBJ_EHCONT_NPAD; k++)
+    if (!strcmp(name, peobj_ehcont_pad[k])) return PEOBJ_TYPE_NULL;
+  return PEOBJ_TYPE_FUNC;
+}
+#define PEOBJ_VMSYM_TYPE(name)	peobj_vmsym_type(name)
+#else
+#define PEOBJ_VMSYM_TYPE(name)	PEOBJ_TYPE_FUNC
+#endif
 
 /* Symbol storage class. */
 #define PEOBJ_SCL_EXTERN	2
@@ -233,6 +278,15 @@ void emit_peobj(BuildCtx *ctx)
   /* Flags: 40 = read, 30 = align4, 40 = initialized data. */
   pesect[PEOBJ_SECT_RDATA_Z].flags = 0x40300040;
 
+#if LJ_ABI_EHCONT
+  /* Name is "/ofs": a string table reference, see above. */
+  memcpy(pesect[PEOBJ_SECT_GEHCONT].name, "/4", sizeof("/4")-1);
+  pesect[PEOBJ_SECT_GEHCONT].ofs = sofs;
+  sofs += (pesect[PEOBJ_SECT_GEHCONT].size = PEOBJ_EHCONT_NPAD*4);
+  /* Flags: 40 = read, 30 = align4, 40 = initialized data. */
+  pesect[PEOBJ_SECT_GEHCONT].flags = 0x40300040;
+#endif
+
   /* Fill in PE header. */
   pehdr.arch = PEOBJ_ARCH_TARGET;
   pehdr.nsects = PEOBJ_NSECTIONS;
@@ -250,6 +304,9 @@ void emit_peobj(BuildCtx *ctx)
   pehdr.nsyms = 1+PEOBJ_NSECTIONS*2 + 1+ctx->nsym + nrsym;
 #ifdef PEOBJ_PDATA_NRELOC
   pehdr.nsyms += 1;  /* Symbol for lj_err_unwind_win. */
+#endif
+#if LJ_ABI_EHCONT
+  pehdr.nsyms -= 2;  /* No symbol for the .gehcont$y section. */
 #endif
 
   /* Write PE object header and all sections. */
@@ -431,12 +488,35 @@ void emit_peobj(BuildCtx *ctx)
   /* Write .rdata$Z section. */
   owrite(ctx, ctx->dasm_ident, strlen(ctx->dasm_ident)+1);
 
+#if LJ_ABI_EHCONT
+  { /* Write .gehcont$y section: symbol indices of the landing pads. */
+    int k;
+    for (k = 0; k < PEOBJ_EHCONT_NPAD; k++) {
+      uint32_t symidx;
+      for (i = 0; i < ctx->nsym; i++)
+	if (!strcmp(ctx->sym[i].name, peobj_ehcont_pad[k])) break;
+      if (i == ctx->nsym) {
+	fprintf(stderr, "Error: %s not found\n", peobj_ehcont_pad[k]);
+	exit(1);
+      }
+      symidx = 1+2+nrsym+2+2+1+1+i;  /* ctx->sym[] follows beginsym. */
+      owrite(ctx, &symidx, 4);
+    }
+  }
+#endif
+
   /* Write symbol table. */
   strtab = NULL;  /* 1st pass: collect string sizes. */
   for (;;) {
     strtabofs = 4;
+#if LJ_ABI_EHCONT
+    if (strtab)
+      memcpy(strtab+PEOBJ_EHCONT_STROFS, PEOBJ_EHCONT_NAME,
+	     sizeof(PEOBJ_EHCONT_NAME));
+    strtabofs += sizeof(PEOBJ_EHCONT_NAME);
+#endif
     /* Mark as SafeSEH compliant. */
-    emit_peobj_sym(ctx, "@feat.00", 1,
+    emit_peobj_sym(ctx, "@feat.00", 1|PEOBJ_FEAT_EHCONT,
 		   PEOBJ_SECT_ABS, PEOBJ_TYPE_NULL, PEOBJ_SCL_STATIC);
 
     emit_peobj_sym_sect(ctx, pesect, PEOBJ_SECT_TEXT);
@@ -457,7 +537,8 @@ void emit_peobj(BuildCtx *ctx)
 		   PEOBJ_SECT_TEXT, PEOBJ_TYPE_NULL, PEOBJ_SCL_EXTERN);
     for (i = 0; i < ctx->nsym; i++)
       emit_peobj_sym(ctx, ctx->sym[i].name, (uint32_t)ctx->sym[i].ofs,
-		     PEOBJ_SECT_TEXT, PEOBJ_TYPE_FUNC, PEOBJ_SCL_EXTERN);
+		     PEOBJ_SECT_TEXT, PEOBJ_VMSYM_TYPE(ctx->sym[i].name),
+		     PEOBJ_SCL_EXTERN);
 
     emit_peobj_sym_sect(ctx, pesect, PEOBJ_SECT_RDATA_Z);
 

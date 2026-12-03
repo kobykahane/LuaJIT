@@ -669,6 +669,16 @@
 #error "LJ_ABI_PAC_RET and LJ_ABI_PAUTH are mutually exclusive"
 #endif
 
+/* EH continuation metadata for the VM object (MSVC /guard:ehcont).
+** Set by msvcbuild.bat. Only used by the PE object emitter in buildvm.
+*/
+#ifndef LJ_ABI_EHCONT
+#define LJ_ABI_EHCONT		0
+#endif
+#if LJ_ABI_EHCONT && !(LJ_TARGET_WINDOWS && (LJ_TARGET_X64 || LJ_TARGET_ARM64))
+#error "LJ_ABI_EHCONT is only supported for Windows/x64 and Windows/ARM64"
+#endif
+
 #if LJ_ARCH_ENDIAN == LUAJIT_BE
 #define LJ_LE			0
 #define LJ_BE			1
