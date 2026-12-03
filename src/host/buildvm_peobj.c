@@ -366,6 +366,15 @@ void emit_peobj(BuildCtx *ctx)
 #define CADD_FP(s)	CBE16(0xe200 | ((s) >> 3))  /* s < 8*256 */
 #define CODE_NOP	0xe3
 #define CODE_END	0xe4
+#if LJ_ABI_PAC_RET
+/* pac_sign_lr: The prolog signed lr with pacibsp, so the unwinder has to
+** authenticate it with the sp that is current at this point. pacibsp is the
+** first prolog instruction, so this must be the last code before the end.
+*/
+#define CPAC_SIGN_LR	(*p++ = 0xfc)
+#else
+#define CPAC_SIGN_LR	((void)0)
+#endif
 #define CEND_ALIGN	do { \
   *p++ = CODE_END; \
   while ((p - uwc) & 3) *p++ = CODE_NOP; \
@@ -378,7 +387,8 @@ void emit_peobj(BuildCtx *ctx)
     CSAVE_FREGS(8, 15, 96);	/* +4*2 */
     CSAVE_FPLR(192);		/* +1 */
     CALLOC_S(208);		/* +1 */
-    CEND_ALIGN;			/* +1 +1 -> 24 */
+    CPAC_SIGN_LR;		/* +1 (PAC_RET only) */
+    CEND_ALIGN;			/* +1 +1 -> 24 (+1 +0 with PAC_RET) */
 
     u32 = ((24u >> 2) << 27) | (1u << 20) | (fcofs >> 2);
     owrite(ctx, &u32, 4);
@@ -392,7 +402,8 @@ void emit_peobj(BuildCtx *ctx)
     CADD_FP(16);		/* +2 */
     CSAVE_FPLR(16);		/* +1 */
     CSAVE_REGPX(19, -32);	/* +2 */
-    CEND_ALIGN;			/* +1 +2 -> 8 */
+    CPAC_SIGN_LR;		/* +1 (PAC_RET only) */
+    CEND_ALIGN;			/* +1 +2 -> 8 (+1 +1 with PAC_RET) */
 
     u32 = ((8u >> 2) << 27) | (((uint32_t)ctx->codesz - fcofs) >> 2);
     owrite(ctx, &u32, 4);
