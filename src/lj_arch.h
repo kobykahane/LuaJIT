@@ -656,6 +656,19 @@
 #define LJ_ABI_PAUTH		0
 #endif
 
+/* Return address signing only (pacibsp/autibsp, MSVC /guard:signret).
+** Must be paired with the PAC_RET DynASM flag. See msvcbuild.bat.
+*/
+#ifndef LJ_ABI_PAC_RET
+#define LJ_ABI_PAC_RET		0
+#endif
+#if LJ_ABI_PAC_RET && !(LJ_TARGET_ARM64 && LJ_TARGET_WINDOWS)
+#error "LJ_ABI_PAC_RET is only supported for Windows/ARM64"
+#endif
+#if LJ_ABI_PAC_RET && LJ_ABI_PAUTH
+#error "LJ_ABI_PAC_RET and LJ_ABI_PAUTH are mutually exclusive"
+#endif
+
 #if LJ_ARCH_ENDIAN == LUAJIT_BE
 #define LJ_LE			0
 #define LJ_BE			1

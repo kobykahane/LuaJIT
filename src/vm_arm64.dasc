@@ -85,6 +85,17 @@
 |.macro br_auth, reg; braaz reg; .endmacro
 |.macro blr_auth, reg; blraaz reg; .endmacro
 |.macro ret_auth; retab; .endmacro
+|.elif PAC_RET
+|// Windows/ARM64 return address signing only (MSVC /guard:signret).
+|// Uses the hint space pacibsp/autibsp, which are NOPs without PAuth.
+|// Requires pac_sign_lr in the unwind info, see buildvm_peobj.c.
+|.macro sp_auth; pacibsp; .endmacro
+|.macro br_auth, reg; br reg; .endmacro
+|.macro blr_auth, reg; blr reg; .endmacro
+|.macro ret_auth
+|  autibsp
+|  ret
+|.endmacro
 |.else
 |.macro sp_auth; .endmacro
 |.macro br_auth, reg; br reg; .endmacro
