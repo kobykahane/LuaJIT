@@ -8,6 +8,8 @@
 @rem   nogc64        disable LJ_GC64 mode for x64
 @rem   lua52compat   enable extra Lua 5.2 extensions
 @rem   pauth         ARM64: sign return addresses (pointer authentication)
+@rem   ehcont        x64/ARM64: emit EH continuation metadata (/guard:ehcont)
+@rem                 x64: also link with /CETCOMPAT
 @rem   debug         emit debug symbols
 @rem   amalg         amalgamated build
 @rem   static        create static lib to statically link into your project
@@ -19,6 +21,7 @@
 @rem Add more debug flags here, e.g. DEBUGCFLAGS=/DLUA_USE_ASSERT
 @set DEBUGCFLAGS=
 @set LJPAUTH=
+@set LJEHCONT=
 @set LJCOMPILE=cl /nologo /c /O2 /W3 /D_CRT_SECURE_NO_DEPRECATE /D_CRT_STDIO_INLINE=__declspec(dllexport)__inline
 @set LJDYNBUILD=/DLUA_BUILD_AS_DLL /MD
 @set LJDYNBUILD_DEBUG=/DLUA_BUILD_AS_DLL /MDd
@@ -85,6 +88,24 @@ if exist minilua.exe.manifest^
 :PAUTHIGNORE
 @echo WARNING: Ignoring "pauth", it is only supported for ARM64 (not %LJARCH%).
 :NOPAUTH
+@if "%1" neq "ehcont" goto :NOEHCONT
+@shift
+@if "%LJARCH%" equ "x86" goto :EHCONTIGNORE
+@rem The VM object carries EH continuation metadata for the landing pads of
+@rem RtlUnwindEx. A link with /guard:ehcont rejects objects without it.
+@set LJCOMPILE=%LJCOMPILE% /DLJ_ABI_EHCONT=1
+@set LJCOMPILETARGET=%LJCOMPILETARGET% /guard:ehcont
+@set LJLINKTARGET=%LJLINKTARGET% /guard:ehcont
+@set LJEHCONT=/guard:ehcont
+@if "%LJARCH%" neq "x64" goto :NOEHCONT
+@rem x64: CET shadow stack compatible, too. Policies that block non-CET
+@rem images check that. It also enables shadow stacks for luajit.exe.
+@set LJLINKTARGET=%LJLINKTARGET% /CETCOMPAT
+@set LJEHCONT=%LJEHCONT% /CETCOMPAT
+@goto :NOEHCONT
+:EHCONTIGNORE
+@echo WARNING: Ignoring "ehcont", it is only supported for x64 and ARM64 (not %LJARCH%).
+:NOEHCONT
 minilua %DASM% -LN %DASMFLAGS% -o host\buildvm_arch.h %DASC%
 @if errorlevel 1 goto :BAD
 
@@ -170,6 +191,7 @@ if exist luajit.exe.manifest^
 @echo.
 @echo === Successfully built LuaJIT for Windows/%LJARCH% ===
 @if defined LJPAUTH echo === Pointer authentication enabled (/guard:signret) ===
+@if defined LJEHCONT echo === EH continuation metadata enabled (%LJEHCONT%) ===
 
 @goto :END
 :SETHOSTVARS
