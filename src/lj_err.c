@@ -359,7 +359,13 @@ static void err_unwind_win_jit(global_State *g, int errcode)
       ExitNo exitno;
       uintptr_t stub = lj_trace_unwind(G2J(g), (uintptr_t)(addr - sizeof(MCode)), &exitno);
       if (stub) {  /* Jump to side exit to unwind the trace. */
+#if LJ_TARGET_X64
+	/* CET may reject a context with an IP outside of any image. */
+	ctx.Rcx = stub;
+	ctx.Rip = (DWORD64)(void *)lj_vm_unwind_stub;
+#else
 	ctx.CONTEXT_REG_PC = stub;
+#endif
 	G2J(g)->exitcode = errcode;
 	RtlRestoreContext(&ctx, NULL);  /* Does not return. */
       }

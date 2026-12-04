@@ -532,6 +532,14 @@ static void build_subroutines(BuildCtx *ctx)
   |  set_vmstate INTERP
   |  jmp ->vm_returnc			// Increments RD/MULTRES and returns.
   |
+  |.if JIT
+  |.if X64WIN
+  |->vm_unwind_stub:			// Jump to exit stub from unwinder.
+  |  endbr
+  |  jmp CARG1
+  |.endif
+  |.endif
+  |
   |//-----------------------------------------------------------------------
   |//-- Grow stack for calls -----------------------------------------------
   |//-----------------------------------------------------------------------
